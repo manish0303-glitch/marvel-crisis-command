@@ -104,7 +104,7 @@
             <span class="stat-cell-val ${val >= 92 ? 'elite-val' : ''}">${val}</span>
           </div>
           <div class="stat-mini-bar">
-            <div class="stat-mini-fill" style="width:${val}%; background:${d.color};"></div>
+            <div class="stat-mini-fill" style="width:${val}%;"></div>
           </div>
         </div>
       `;
@@ -119,9 +119,9 @@
         ${badgeHtml}
         <div class="card-top-strip">
           <span class="card-issue">${hero.issue} • ${hero.tier.toUpperCase()}</span>
-          <span class="card-team-tag" style="background:${teamInfo.color}">${hero.team}</span>
+          <span class="card-team-tag">${hero.team}</span>
         </div>
-        <div class="card-hero-banner" style="background: linear-gradient(135deg, ${hero.colors[0]}, ${hero.colors[1]});">
+        <div class="card-hero-banner">
           <div class="card-emblem-box">${window.renderHeroEmblem(hero)}</div>
           <div class="card-identity">
             <div class="card-name">${escapeHtml(hero.name)}</div>
@@ -190,7 +190,7 @@
       return `
         <div class="crisis-dim-row">
           <div class="crisis-dim-top">
-            <span class="dim-badge" style="background:${dim.color}">${dim.short} • ${dim.label}</span>
+            <span class="dim-badge">${dim.short} • ${dim.label}</span>
             <div class="dim-numbers">
               <span class="squad-proj-num">${hasSelected ? info.total : '—'}</span>
               <span class="threat-band-num">vs ~${band.min}–${band.max}</span>
@@ -199,7 +199,7 @@
           </div>
           <div class="meter-track">
             <div class="meter-band" style="left:${bandLeftPct}%; width:${bandWidthPct}%;" title="Crisis Threat Range (${band.min}–${band.max})"></div>
-            <div class="meter-fill" style="width:${hasSelected ? fillPct : 0}%; background:${dim.color};"></div>
+            <div class="meter-fill ${hasSelected ? info.outlook : ''}" style="width:${hasSelected ? fillPct : 0}%;"></div>
           </div>
           ${bonusNotes.length ? `<div class="dim-bonuses-note">⚡ Active Boost: ${bonusNotes.join(' • ')}</div>` : ''}
         </div>
@@ -550,20 +550,20 @@
       return `
         <div class="clash-row" style="animation-delay:${idx * 0.14}s;">
           <div class="clash-row-head">
-            <span class="dim-badge" style="background:${d.color}">${d.short} • ${d.label}</span>
+            <span class="dim-badge">${d.short} • ${d.label}</span>
             <span class="clash-stamp ${r.won ? 'won' : 'lost'}">${r.won ? `TRUMPED (${deltaStr})` : `BREACHED (${deltaStr})`}</span>
           </div>
           <div class="clash-bars">
             <div class="clash-bar-side">
               <label><span>YOUR SQUAD</span><span style="color:#fff;">${r.squadVal}</span></label>
               <div class="clash-bar-track">
-                <div class="clash-bar-fill" style="width:${squadPct}%; background:${d.color};"></div>
+                <div class="clash-bar-fill" style="width:${squadPct}%; background:${r.won ? 'var(--green)' : 'var(--gold)'};"></div>
               </div>
             </div>
             <div class="clash-bar-side">
-              <label><span>CRISIS TARGET</span><span style="color:#fde047;">${r.targetVal}</span></label>
+              <label><span>CRISIS TARGET</span><span style="color:var(--text-soft);">${r.targetVal}</span></label>
               <div class="clash-bar-track">
-                <div class="clash-bar-fill" style="width:${targetPct}%; background:#ef4444;"></div>
+                <div class="clash-bar-fill" style="width:${targetPct}%; background:var(--red);"></div>
               </div>
             </div>
           </div>
@@ -674,7 +674,7 @@
         <div class="clash-summary-grid">
           <div class="summary-box">
             <h4>CAMPAIGN STATS (${escapeHtml(state.playerName)})</h4>
-            <div class="score-line"><span>Final Score</span><span style="color:var(--yellow); font-weight:800;">${state.score.toLocaleString()} PTS</span></div>
+            <div class="score-line"><span>Final Score</span><span style="color:var(--gold); font-weight:800;">${state.score.toLocaleString()} PTS</span></div>
             <div class="score-line"><span>Levels Cleared</span><span>${state.levelsCleared}</span></div>
             <div class="score-line"><span>Best Win Streak</span><span>${state.bestStreak}</span></div>
             <div class="score-line"><span>Surviving Heroes</span><span>${state.roster.length}</span></div>
@@ -714,17 +714,18 @@
 
     const barsHtml = window.DIMENSIONS.map(d => {
       const val = hero.stats[d.key];
+      const isTop = val >= 90;
       return `
         <div class="inspector-bar-row">
-          <span style="color:${d.color}">${d.label}</span>
-          <div class="meter-track"><div class="meter-fill" style="width:${val}%; background:${d.color};"></div></div>
-          <span style="text-align:right; color:${val >= 92 ? '#fde047' : '#fff'};">${val}</span>
+          <span>${d.label}</span>
+          <div class="meter-track"><div class="meter-fill" style="width:${val}%; background:${isTop ? 'var(--gold)' : 'var(--bar-neutral)'};"></div></div>
+          <span style="text-align:right; color:${isTop ? 'var(--gold)' : 'var(--text)'};">${val}</span>
         </div>
       `;
     }).join('');
 
     openModal(`
-      <div class="modal-header" style="background: linear-gradient(90deg, ${hero.colors[0]}, ${hero.colors[1]});">
+      <div class="modal-header">
         <h2>${escapeHtml(hero.name)} (${hero.issue})</h2>
         <button class="btn-comic btn-secondary" id="modal-close-btn" type="button">Close ✕</button>
       </div>
@@ -733,9 +734,9 @@
           <div>
             <div class="inspector-emblem">${window.renderHeroEmblem(hero)}</div>
             <div style="margin-top:10px; text-align:center;">
-              <span class="card-team-tag" style="background:${teamInfo.color}; font-size:0.78rem; padding:3px 10px;">${hero.team}</span>
+              <span class="card-team-tag" style="font-size:0.75rem; padding:3px 10px;">${hero.team}</span>
               <div style="font-size:0.8rem; color:var(--muted); margin-top:6px;">${escapeHtml(hero.alias)} • ${hero.tier}</div>
-              <div style="font-family:'Chakra Petch'; font-size:0.84rem; color:var(--yellow); margin-top:4px; font-weight:700;">TOTAL TRUMP POWER: ${totalRating} / 600</div>
+              <div style="font-family:'Chakra Petch'; font-size:0.82rem; color:var(--gold); margin-top:4px; font-weight:700;">TOTAL TRUMP POWER: ${totalRating} / 600</div>
             </div>
           </div>
           <div>
