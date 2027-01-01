@@ -1,0 +1,35 @@
+{
+  "updatedAt": "2027-01-01T12:00:00Z",
+  "entries": [
+    {
+      "id": "seed-1",
+      "name": "Nick Fury (S.H.I.E.L.D.)",
+      "score": 8450,
+      "levelsCleared": 10,
+      "rosterLeft": 11,
+      "victory": true,
+      "mvp": "Spider-Man",
+      "date": "2027-01-01"
+    },
+    {
+      "id": "seed-2",
+      "name": "Maria Hill",
+      "score": 6820,
+      "levelsCleared": 10,
+      "rosterLeft": 8,
+      "victory": true,
+      "mvp": "Captain America",
+      "date": "2027-01-01"
+    },
+    {
+      "id": "seed-3",
+      "name": "Phil Coulson",
+      "score": 4150,
+      "levelsCleared": 7,
+      "rosterLeft": 0,
+      "victory": false,
+      "mvp": "Iron Man",
+      "date": "2027-01-01"
+    }
+  ]
+}

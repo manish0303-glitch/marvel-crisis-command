@@ -1,0 +1,76 @@
+name: Update Global Leaderboard
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: leaderboard-update
+  cancel-in-progress: false
+
+jobs:
+  record-score:
+    if: startsWith(github.event.issue.title, '[SCORE]')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Parse score and update leaderboard.json
+        id: update
+        env:
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_USER: ${{ github.event.issue.user.login }}
+        run: |
+          node scripts/update-leaderboard.js
+
+      - name: Commit updated leaderboard
+        if: steps.update.outputs.valid == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add leaderboard.json
+          git diff --staged --quiet || git commit -m "chore(leaderboard): add score from issue #${{ github.event.issue.number }}"
+          git pull --rebase origin main
+          git push origin main
+
+      - name: Comment and close issue
+        uses: actions/github-script@v7
+        env:
+          RESULT_MSG: ${{ steps.update.outputs.message }}
+          IS_VALID: ${{ steps.update.outputs.valid }}
+        with:
+          script: |
+            const issue_number = context.issue.number;
+            const { owner, repo } = context.repo;
+            try {
+              await github.rest.issues.addLabels({
+                owner,
+                repo,
+                issue_number,
+                labels: ['score']
+              });
+            } catch (e) {
+              // Label optional
+            }
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number,
+              body: process.env.RESULT_MSG || 'Processed score submission.'
+            });
+            await github.rest.issues.update({
+              owner,
+              repo,
+              issue_number,
+              state: 'closed',
+              state_reason: process.env.IS_VALID === 'true' ? 'completed' : 'not_planned'
+            });
