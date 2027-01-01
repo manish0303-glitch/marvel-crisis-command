@@ -730,17 +730,21 @@ html, body {
 .trump-card.selected::after {
   content: 'DEPLOYED';
   position: absolute;
-  top: 8px;
-  right: 8px;
+  top: 5px;
+  right: 9px;
   background: var(--gold);
   color: #0f131a;
   font-family: 'Chakra Petch', sans-serif;
-  font-size: 0.68rem;
+  font-size: 0.66rem;
   font-weight: 800;
   letter-spacing: 0.8px;
-  padding: 2px 7px;
+  padding: 1px 7px;
   border-radius: 4px;
   z-index: 4;
+}
+
+.trump-card.selected .card-team-tag {
+  visibility: hidden;
 }
 
 .trump-card.trait-match {
