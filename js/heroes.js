@@ -22,6 +22,48 @@ window.TEAMS = {
   'Mystic': { color: '#6d28d9', bonusDim: 'mys', bonusVal: 9, desc: 'Arcane Circle: +9 MYS when 2+ Mystic heroes deploy together' }
 };
 
+const CDN_SM = 'https://cdn.jsdelivr.net/gh/akabab/superhero-api@0.3.0/api/images/sm/';
+const CDN_MD = 'https://cdn.jsdelivr.net/gh/akabab/superhero-api@0.3.0/api/images/md/';
+
+const HERO_IMAGE_SLUGS = {
+  'spider-man': '620-spider-man.jpg',
+  'iron-man': '346-iron-man.jpg',
+  'captain-america': '149-captain-america.jpg',
+  'thor': '659-thor.jpg',
+  'hulk': '332-hulk.jpg',
+  'black-widow': '107-black-widow.jpg',
+  'hawkeye': '313-hawkeye.jpg',
+  'scarlet-witch': '579-scarlet-witch.jpg',
+  'vision': '697-vision.jpg',
+  'black-panther': '106-black-panther.jpg',
+  'captain-marvel': '157-captain-marvel.jpg',
+  'doctor-strange': '226-doctor-strange.jpg',
+  'ant-man': '31-ant-man-ii.jpg',
+  'ms-marvel': 'LOCAL:assets/heroes/ms-marvel.jpg',
+  'wolverine': '717-wolverine.jpg',
+  'storm': '638-storm.jpg',
+  'cyclops': '196-cyclops.jpg',
+  'jean-grey': '356-jean-grey.jpg',
+  'professor-x': '527-professor-x.jpg',
+  'nightcrawler': '490-nightcrawler.jpg',
+  'rogue': '567-rogue.jpg',
+  'beast': '75-beast.jpg',
+  'gambit': '274-gambit.jpg',
+  'magik': 'LOCAL:assets/heroes/magik.jpg',
+  'mister-fantastic': '456-mister-fantastic.jpg',
+  'invisible-woman': '344-invisible-woman.jpg',
+  'human-torch': '333-human-torch.jpg',
+  'the-thing': '658-thing.jpg',
+  'daredevil': '201-daredevil.jpg',
+  'luke-cage': '416-luke-cage.jpg',
+  'miles-morales': '622-spider-man.jpg',
+  'shang-chi': '587-shang-chi.jpg',
+  'star-lord': '630-star-lord.jpg',
+  'rocket-raccoon': '566-rocket-raccoon.jpg',
+  'groot': '303-groot.jpg',
+  'silver-surfer': '598-silver-surfer.jpg'
+};
+
 window.HEROES = [
   {
     id: 'spider-man',
@@ -492,5 +534,21 @@ window.HEROES = [
     stats: { pwr: 97, cmb: 82, int: 86, hrt: 89, stl: 52, mys: 96 }
   }
 ];
+
+// Attach verified real comic portrait URLs (with SVG emblem fallback on error)
+window.HEROES.forEach(h => {
+  const slug = HERO_IMAGE_SLUGS[h.id];
+  if (!slug) {
+    h.image = null;
+    h.imageLg = null;
+  } else if (slug.startsWith('LOCAL:')) {
+    const localPath = slug.slice(6);
+    h.image = localPath;
+    h.imageLg = localPath;
+  } else {
+    h.image = CDN_SM + slug;
+    h.imageLg = CDN_MD + slug;
+  }
+});
 
 window.HERO_MAP = Object.fromEntries(window.HEROES.map(h => [h.id, h]));

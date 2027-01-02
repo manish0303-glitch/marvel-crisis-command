@@ -1,6 +1,6 @@
-// Core game engine for MARVEL: CRISIS COMMAND
-// Handles roster state, Trump Card dimension math, team synergies, trait bonuses,
-// recruitment/casualty outcomes, scoring, and local high-score persistence.
+// Core game engine for MARVEL: CRISIS COMMAND (50-Level Escalating Campaign + Endless Mode)
+// Handles roster state, Trump Card dimension math (up to 5 heroes!), 10-tier Fog of War,
+// team synergies, trait bonuses, recruitment/casualty outcomes, scoring, and leaderboard sync.
 
 window.STARTING_PRESETS = [
   {
@@ -30,9 +30,10 @@ window.STARTING_PRESETS = [
 ];
 
 window.GameEngine = (() => {
-  const ASSIST_WEIGHTS = [1.0, 0.45, 0.38, 0.32];
+  // Supports up to 5-hero Strike Teams on late Omega crises (Levels 41-50+)
+  const ASSIST_WEIGHTS = [1.0, 0.45, 0.38, 0.32, 0.28];
   const HIGHSCORE_KEY = 'marvel_crisis_command_highscores_v1';
-  const CAMPAIGN_MAX_LEVEL = 10;
+  const CAMPAIGN_MAX_LEVEL = window.CAMPAIGN_MAX_LEVEL || 50;
 
   let state = null;
 
@@ -46,7 +47,6 @@ window.GameEngine = (() => {
   }
 
   function pickRandomStartingIds() {
-    // Ensure a playable balanced starting hand: at least 1 high Heart (>=90), 1 high INT/MYS (>=85)
     const all = shuffle(window.HEROES);
     const chosen = [];
     const pickWhere = (fn) => {
@@ -64,33 +64,37 @@ window.GameEngine = (() => {
     return chosen;
   }
 
-  function buildMissionInstance(level, usedMissionIds) {
-    let base;
-    if (level <= CAMPAIGN_MAX_LEVEL) {
-      const pool = window.MISSIONS_BY_LEVEL[level] || window.MISSIONS_BY_LEVEL[10];
-      const fresh = pool.filter(m => !usedMissionIds.includes(m.id));
-      const candidates = fresh.length ? fresh : pool;
-      base = candidates[Math.floor(Math.random() * candidates.length)];
-    } else {
-      base = window.generateEndlessMission(level);
-    }
+  function buildMissionInstance(level) {
+    const base = window.getCampaignMissionData(level);
+    const tierInfo = base.tierInfo || window.getDifficultyTier(level);
+    const jitterMax = tierInfo.bandJitter || 6;
 
-    // Create a crisp Threat Band (±6 around base target) and lock the true target inside it
     const targetBands = {};
     const trueTargets = {};
-    Object.entries(base.targets).forEach(([dim, val]) => {
-      const jitter = Math.floor(Math.random() * 13) - 6; // -6 to +6
-      const min = Math.max(40, val - 6);
-      const max = val + 6;
+    const dims = Object.keys(base.targets);
+
+    dims.forEach(dim => {
+      const val = base.targets[dim];
+      const jitter = Math.floor(Math.random() * (jitterMax * 2 + 1)) - jitterMax;
+      const min = Math.max(40, val - jitterMax);
+      const max = val + jitterMax;
       targetBands[dim] = { min, max, center: val };
       trueTargets[dim] = Math.max(min, Math.min(max, val + jitter));
     });
 
+    // At Tier 8+ (Levels 36+), mask the last dimension as CLASSIFIED until clash!
+    const hiddenDims = [];
+    if (tierInfo.hiddenDimCount > 0 && dims.length >= 3) {
+      hiddenDims.push(dims[dims.length - 1]);
+    }
+
     return {
       ...base,
       level,
+      tierInfo,
       targetBands,
-      trueTargets
+      trueTargets,
+      hiddenDims
     };
   }
 
@@ -114,7 +118,6 @@ window.GameEngine = (() => {
       roster: startIds,
       lostHeroes: [],
       selectedIds: [],
-      usedMissionIds: [],
       currentMission: null,
       lastResolution: null,
       lastSavedScoreEntry: null,
@@ -124,8 +127,7 @@ window.GameEngine = (() => {
       history: []
     };
 
-    state.currentMission = buildMissionInstance(1, state.usedMissionIds);
-    state.usedMissionIds.push(state.currentMission.id);
+    state.currentMission = buildMissionInstance(1);
     return state;
   }
 
@@ -161,12 +163,10 @@ window.GameEngine = (() => {
     state.selectedIds = [];
   }
 
-  // Evaluate combined squad stats, active team synergies, and hero trait bonuses
   function evaluateSquad(heroIds, mission) {
     const heroes = heroIds.map(id => window.HERO_MAP[id]).filter(Boolean);
     const dims = Object.keys(mission.targetBands);
 
-    // Team synergy detection (2+ heroes from same team)
     const teamCounts = {};
     heroes.forEach(h => {
       teamCounts[h.team] = (teamCounts[h.team] || 0) + 1;
@@ -186,7 +186,6 @@ window.GameEngine = (() => {
       }
     });
 
-    // Active trait matches
     const activeTraits = [];
     heroes.forEach(h => {
       if (h.trait && h.trait.tag === mission.tag) {
@@ -200,7 +199,6 @@ window.GameEngine = (() => {
       }
     });
 
-    // Calculate score per tested dimension
     const breakdown = {};
     dims.forEach(dim => {
       const sorted = heroes
@@ -258,7 +256,6 @@ window.GameEngine = (() => {
     const unowned = shuffle(window.HEROES.filter(h => !ownedSet.has(h.id) && !lostSet.has(h.id)));
 
     const picks = [];
-    // On Triumph / S-Rank, offer a Rescue card if any hero was previously lost
     if (allowRescue && state.lostHeroes.length > 0) {
       const rescuedId = state.lostHeroes[Math.floor(Math.random() * state.lostHeroes.length)];
       picks.push({ hero: window.HERO_MAP[rescuedId], isRescue: true });
@@ -267,7 +264,6 @@ window.GameEngine = (() => {
       if (picks.length >= count) break;
       picks.push({ hero: h, isRescue: false });
     }
-    // Fallback if all unowned exhausted: allow rescuing any lost heroes
     if (picks.length < count && state.lostHeroes.length > 0) {
       for (const id of shuffle(state.lostHeroes)) {
         if (picks.length >= count) break;
@@ -315,6 +311,7 @@ window.GameEngine = (() => {
       totalTargetScore += targetVal;
       return {
         dim,
+        wasHidden: mission.hiddenDims && mission.hiddenDims.includes(dim),
         squadVal,
         targetVal,
         margin,
@@ -325,19 +322,14 @@ window.GameEngine = (() => {
       };
     });
 
-    // Determine outcome tier
     const allWon = dimsWon === dims.length;
     const majorityWon = dimsWon > dims.length / 2;
     const halfWonWithStrongTotal = dimsWon >= Math.ceil(dims.length / 2) && totalSquadScore >= Math.round(totalTargetScore * 0.96);
 
     let outcome = 'defeat';
-    if (allWon) {
-      outcome = 'triumph';
-    } else if (majorityWon || halfWonWithStrongTotal) {
-      outcome = 'pyrrhic';
-    }
+    if (allWon) outcome = 'triumph';
+    else if (majorityWon || halfWonWithStrongTotal) outcome = 'pyrrhic';
 
-    // Calculate score breakdown
     const avgMargin = Math.round((totalSquadScore - totalTargetScore) / dims.length);
     const isSRank = outcome === 'triumph' && avgMargin >= 18;
 
@@ -346,6 +338,7 @@ window.GameEngine = (() => {
     let efficiencyPts = 0;
     let synergyPts = 0;
     let streakPts = 0;
+    let fogBonusPts = 0;
 
     if (outcome === 'triumph') {
       state.streak += 1;
@@ -356,7 +349,9 @@ window.GameEngine = (() => {
         efficiencyPts = (mission.maxHeroes - deployedIds.length) * 80;
       }
       synergyPts = (evalResult.activeSynergies.length * 50) + (evalResult.activeTraits.length * 40);
-      streakPts = state.streak >= 2 ? (state.streak - 1) * 75 : 0;
+      streakPts = state.streak >= 2 ? Math.min(750, (state.streak - 1) * 75) : 0;
+      // Reward clearing harder Fog-of-War tiers!
+      fogBonusPts = mission.tierInfo && mission.tierInfo.tier >= 2 ? (mission.tierInfo.tier - 1) * 35 : 0;
     } else if (outcome === 'pyrrhic') {
       state.streak = 0;
       basePts = Math.round(mission.basePoints * 0.65);
@@ -367,20 +362,17 @@ window.GameEngine = (() => {
       basePts = dimsWon * 40;
     }
 
-    const totalPointsEarned = basePts + marginPts + efficiencyPts + synergyPts + streakPts;
+    const totalPointsEarned = basePts + marginPts + efficiencyPts + synergyPts + streakPts + fogBonusPts;
     state.score += totalPointsEarned;
 
-    // Determine casualties (heroes lost)
     const lostThisMission = [];
     if (outcome === 'pyrrhic') {
-      // Lose 1 deployed hero: the one with lowest stat on the worst failed dimension
       const failDim = worstFailedDim || dims[0];
       const sortedWeakest = deployedIds
         .map(id => window.HERO_MAP[id])
         .sort((a, b) => a.stats[failDim] - b.stats[failDim]);
       lostThisMission.push(sortedWeakest[0].id);
     } else if (outcome === 'defeat') {
-      // Lose 1 hero (or 2 if 0 dimensions won and 2+ heroes deployed)
       const failDim = worstFailedDim || dims[0];
       const sortedWeakest = deployedIds
         .map(id => window.HERO_MAP[id])
@@ -391,7 +383,6 @@ window.GameEngine = (() => {
       }
     }
 
-    // Apply casualties to active roster
     lostThisMission.forEach(id => {
       state.roster = state.roster.filter(r => r !== id);
       if (!state.lostHeroes.includes(id)) {
@@ -406,7 +397,6 @@ window.GameEngine = (() => {
       advancedLevel = true;
     }
 
-    // Prepare recruit choices if player won and still alive
     let recruitCount = 0;
     if (!allHeroesLost) {
       if (outcome === 'triumph') recruitCount = 3;
@@ -428,6 +418,7 @@ window.GameEngine = (() => {
         efficiencyPts,
         synergyPts,
         streakPts,
+        fogBonusPts,
         total: totalPointsEarned
       },
       lostThisMission,
@@ -464,25 +455,21 @@ window.GameEngine = (() => {
       return state;
     }
 
-    // If cleared Level 10 in normal campaign -> Campaign Victory!
     if (res.advancedLevel && !state.endless && state.level >= CAMPAIGN_MAX_LEVEL) {
       state.status = 'campaign_won';
       saveHighScore();
       return state;
     }
 
-    // If won (triumph or pyrrhic) and there are recruitable heroes -> Recruit Draft
     if (res.advancedLevel && state.recruitOptions.length > 0) {
       state.status = 'recruit';
       return state;
     }
 
-    // Otherwise advance or retry level
     if (res.advancedLevel) {
       state.level += 1;
     }
-    state.currentMission = buildMissionInstance(state.level, state.usedMissionIds);
-    state.usedMissionIds.push(state.currentMission.id);
+    state.currentMission = buildMissionInstance(state.level);
     state.status = 'playing';
     return state;
   }
@@ -501,8 +488,7 @@ window.GameEngine = (() => {
 
     state.recruitOptions = [];
     state.level += 1;
-    state.currentMission = buildMissionInstance(state.level, state.usedMissionIds);
-    state.usedMissionIds.push(state.currentMission.id);
+    state.currentMission = buildMissionInstance(state.level);
     state.status = 'playing';
     return true;
   }
@@ -510,13 +496,12 @@ window.GameEngine = (() => {
   function enterEndlessMode() {
     if (!state || state.status !== 'campaign_won') return state;
     state.endless = true;
-    // Offer a celebratory recruit if available before Level 11
     state.recruitOptions = buildRecruitOptions(3, true);
     if (state.recruitOptions.length > 0) {
       state.status = 'recruit';
     } else {
       state.level += 1;
-      state.currentMission = buildMissionInstance(state.level, state.usedMissionIds);
+      state.currentMission = buildMissionInstance(state.level);
       state.status = 'playing';
     }
     return state;
@@ -574,7 +559,7 @@ window.GameEngine = (() => {
       scores.sort((a, b) => b.score - a.score);
       localStorage.setItem(HIGHSCORE_KEY, JSON.stringify(scores.slice(0, 10)));
     } catch {
-      // Ignore storage failures in restricted contexts
+      // Ignore storage failures
     }
     state.lastSavedScoreEntry = entry;
     return entry;

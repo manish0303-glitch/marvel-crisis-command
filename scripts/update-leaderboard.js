@@ -52,9 +52,9 @@ function main() {
   const victory = Boolean(payload.victory);
   const mvp = sanitizeText(payload.mvp, 32) || 'Spider-Man';
 
-  if (!Number.isFinite(score) || score <= 0 || score > 250000) {
+  if (!Number.isFinite(score) || score <= 0 || score > 1000000) {
     setOutput('valid', 'false');
-    setOutput('message', 'Score value is out of valid bounds (1 - 250,000).');
+    setOutput('message', 'Score value is out of valid bounds (1 - 1,000,000).');
     return;
   }
   if (!Number.isFinite(levelsCleared) || levelsCleared < 0 || levelsCleared > 200) {

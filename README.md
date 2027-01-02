@@ -29,4 +29,6 @@ Every hero is rated 1–100 across six dimensions so street-level, stealth, and 
   - **Pyrrhic Victory**: Advance and draft 1 replacement hero, but **1 deployed hero is captured**.
   - **Defeat**: Lose **1–2 deployed heroes** and regroup to retry the level.
   - **Game Over**: If your active roster reaches **0 heroes**, the game ends.
-- Clear **Level 10 (Thanos: Infinity Convergence)** to win the campaign, then continue into **Endless Crisis Mode** for high scores!
+- **50-Level Escalating Campaign**: Every 5 levels, a new Fog-of-War difficulty tier removes hints (trait badges -> outlook labels -> card stat highlights -> live numbers -> live bars -> threat numbers -> classified hidden dimensions!) up to **Level 50: Secret Wars Convergence**, plus Endless Mode beyond.
+- **Real Hero Portraits, Crisis Videos & Verbal Dispatches**: Authentic comic portrait art for all 36 heroes, animated live tactical video feeds for every crisis, and spoken mission dispatches via Web Speech API.
+- Clear **Level 50 (God Emperor Doom & The Beyonders)** to win the campaign, then continue into **Endless Crisis Mode** for high scores!

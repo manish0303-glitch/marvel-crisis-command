@@ -1,4 +1,4 @@
-// UI controller for MARVEL: CRISIS COMMAND
+// UI controller for MARVEL: CRISIS COMMAND (50 Levels, Escalating Fog-of-War, Real Hero Art, Crisis Video & Voice Dispatch)
 
 (() => {
   const els = {
@@ -22,6 +22,7 @@
     btnLeaderboard: document.getElementById('btn-leaderboard'),
     btnCodex: document.getElementById('btn-codex'),
     btnRules: document.getElementById('btn-rules'),
+    btnVoice: document.getElementById('btn-voice'),
     btnSound: document.getElementById('btn-sound'),
     btnNewRun: document.getElementById('btn-new-run')
   };
@@ -29,8 +30,10 @@
   let rosterSort = 'default';
   let selectedPresetId = 'balanced';
   let toastTimer = null;
-  let activeModalType = null; // 'start' | 'clash' | 'recruit' | 'codex' | 'rules' | 'inspect' | 'end'
+  let activeModalType = null; // 'start' | 'clash' | 'recruit' | 'codex' | 'rules' | 'inspect' | 'end' | 'leaderboard' | 'rename'
   let returnToModal = null;
+  let lastSpokenMissionKey = null;
+  let isNarrating = false;
 
   function showToast(msg) {
     els.toast.textContent = msg;
@@ -45,6 +48,56 @@
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
+  }
+
+  // Render authentic hero portrait with automatic fallback to bespoke SVG emblem
+  function renderHeroAvatarHtml(hero, large = false) {
+    const src = large ? (hero.imageLg || hero.image) : hero.image;
+    const fallbackSvg = window.renderHeroEmblem(hero);
+    if (!src) return fallbackSvg;
+    return `
+      <img
+        class="hero-portrait-img"
+        src="${escapeHtml(src)}"
+        alt="${escapeHtml(hero.name)}"
+        loading="lazy"
+        onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='block';"
+      />
+      <div style="display:none; width:100%; height:100%;">${fallbackSvg}</div>
+    `;
+  }
+
+  function threatWordFor(center) {
+    if (center >= 195) return 'OMEGA';
+    if (center >= 176) return 'EXTREME';
+    if (center >= 156) return 'SEVERE';
+    if (center >= 130) return 'HIGH';
+    return 'ELEVATED';
+  }
+
+  function updateVoiceButtonUI() {
+    const speakBtn = document.getElementById('btn-speak-briefing');
+    if (speakBtn) {
+      speakBtn.classList.toggle('speaking', isNarrating);
+      speakBtn.textContent = isNarrating ? '⏹ Stop Voice' : '🎙️ Listen Briefing';
+    }
+    if (els.btnVoice) {
+      const enabled = window.SoundFX.isVoiceEnabled();
+      els.btnVoice.textContent = enabled ? '🎙️' : '🔇';
+      els.btnVoice.title = enabled ? 'Verbal crisis narration ON (click to disable)' : 'Verbal crisis narration OFF (click to enable)';
+    }
+  }
+
+  function triggerCrisisVoice(mission, force = false) {
+    if (!mission) return;
+    const key = `${mission.id}-${mission.level}`;
+    if (!force && lastSpokenMissionKey === key) return;
+    if (!force && activeModalType === 'start') return;
+    lastSpokenMissionKey = key;
+    window.SoundFX.speakCrisis(mission, (speaking) => {
+      isNarrating = speaking;
+      updateVoiceButtonUI();
+    });
   }
 
   function openModal(html, { wide = false, lockClose = false, type = 'generic' } = {}) {
@@ -86,13 +139,13 @@
       selected = false,
       highlightDims = [],
       missionTag = null,
+      hideTraitHints = false,
       statusBadge = null,
       clickable = true,
       cardActionAttr = `data-hero-id="${hero.id}"`
     } = opts;
 
-    const teamInfo = window.TEAMS[hero.team] || { color: '#334155' };
-    const traitActive = missionTag && hero.trait && hero.trait.tag === missionTag;
+    const traitActive = !hideTraitHints && missionTag && hero.trait && hero.trait.tag === missionTag;
 
     const statsHtml = window.DIMENSIONS.map(d => {
       const val = hero.stats[d.key];
@@ -122,7 +175,7 @@
           <span class="card-team-tag">${hero.team}</span>
         </div>
         <div class="card-hero-banner">
-          <div class="card-emblem-box">${window.renderHeroEmblem(hero)}</div>
+          <div class="card-emblem-box">${renderHeroAvatarHtml(hero, false)}</div>
           <div class="card-identity">
             <div class="card-name">${escapeHtml(hero.name)}</div>
             <div class="card-alias">${escapeHtml(hero.alias)}</div>
@@ -150,16 +203,35 @@
     els.hudStreakWrap.classList.toggle('hot', state.streak >= 2);
     els.hudRoster.textContent = `${state.roster.length}`;
     els.hudLost.textContent = `${state.lostHeroes.length}`;
+    updateVoiceButtonUI();
   }
 
   function renderCrisisAndStrike(state) {
     const mission = state.currentMission;
+    const tier = mission.tierInfo || window.getDifficultyTier(mission.level);
     const testedDims = Object.keys(mission.targetBands);
+    const hiddenSet = new Set(mission.hiddenDims || []);
     const evalRes = window.GameEngine.evaluateSquad(state.selectedIds, mission);
     const hasSelected = state.selectedIds.length > 0;
 
-    // Crisis Card
+    // Crisis Dimensions (respecting Tier Fog-of-War!)
     const dimsHtml = testedDims.map(dimKey => {
+      if (hiddenSet.has(dimKey)) {
+        return `
+          <div class="crisis-dim-row">
+            <div class="crisis-dim-top">
+              <span class="dim-badge classified">??? • CLASSIFIED DIMENSION</span>
+              <div class="dim-numbers">
+                <span class="threat-band-num">Deduce from briefing!</span>
+              </div>
+            </div>
+            <div class="meter-track">
+              <div class="meter-fill" style="width:0%;"></div>
+            </div>
+          </div>
+        `;
+      }
+
       const dim = window.DIMENSION_MAP[dimKey];
       const info = evalRes.breakdown[dimKey];
       const band = info.band;
@@ -168,55 +240,94 @@
       const bandLeftPct = Math.min(95, Math.round((band.min / scaleMax) * 100));
       const bandWidthPct = Math.max(4, Math.min(100 - bandLeftPct, Math.round(((band.max - band.min) / scaleMax) * 100)));
 
-      let outlookCls = 'outlook-empty';
-      let outlookText = 'SELECT HEROES';
-      if (hasSelected) {
-        if (info.outlook === 'dominant') {
-          outlookCls = 'outlook-dominant';
-          outlookText = 'TRUMP ADVANTAGE';
-        } else if (info.outlook === 'contested') {
-          outlookCls = 'outlook-contested';
-          outlookText = 'TIGHT CLASH';
-        } else {
-          outlookCls = 'outlook-under';
-          outlookText = 'UNDERPOWERED';
+      let outlookHtml = '';
+      if (!tier.hideOutlook) {
+        let outlookCls = 'outlook-empty';
+        let outlookText = 'SELECT HEROES';
+        if (hasSelected) {
+          if (info.outlook === 'dominant') {
+            outlookCls = 'outlook-dominant';
+            outlookText = 'TRUMP ADVANTAGE';
+          } else if (info.outlook === 'contested') {
+            outlookCls = 'outlook-contested';
+            outlookText = 'TIGHT CLASH';
+          } else {
+            outlookCls = 'outlook-under';
+            outlookText = 'UNDERPOWERED';
+          }
         }
+        outlookHtml = `<span class="outlook-tag ${outlookCls}">${outlookText}</span>`;
       }
 
+      const projNumHtml = tier.hideLiveNumbers
+        ? (hasSelected ? '<span class="squad-proj-num">???</span>' : '<span class="squad-proj-num">—</span>')
+        : `<span class="squad-proj-num">${hasSelected ? info.total : '—'}</span>`;
+
+      const targetText = tier.hideTargetNumbers
+        ? `Threat: ${threatWordFor(band.center)}`
+        : `vs ~${band.min}–${band.max}`;
+
       const bonusNotes = [];
-      if (info.traitBonus > 0) bonusNotes.push(`+${info.traitBonus} Trait`);
-      if (info.synergyBonus > 0) bonusNotes.push(`+${info.synergyBonus} Team Synergy`);
+      if (!tier.hideTraitHints && info.traitBonus > 0) bonusNotes.push(`+${info.traitBonus} Trait`);
+      if (!tier.hideLiveNumbers && info.synergyBonus > 0) bonusNotes.push(`+${info.synergyBonus} Team Synergy`);
+
+      const barHtml = tier.hideLiveBars
+        ? ''
+        : `
+          <div class="meter-track">
+            ${tier.hideTargetNumbers ? '' : `<div class="meter-band" style="left:${bandLeftPct}%; width:${bandWidthPct}%;" title="Crisis Threat Range (${band.min}–${band.max})"></div>`}
+            <div class="meter-fill ${hasSelected && !tier.hideOutlook ? info.outlook : ''}" style="width:${hasSelected ? fillPct : 0}%;"></div>
+          </div>
+        `;
 
       return `
         <div class="crisis-dim-row">
           <div class="crisis-dim-top">
             <span class="dim-badge">${dim.short} • ${dim.label}</span>
             <div class="dim-numbers">
-              <span class="squad-proj-num">${hasSelected ? info.total : '—'}</span>
-              <span class="threat-band-num">vs ~${band.min}–${band.max}</span>
-              <span class="outlook-tag ${outlookCls}">${outlookText}</span>
+              ${projNumHtml}
+              <span class="threat-band-num">${targetText}</span>
+              ${outlookHtml}
             </div>
           </div>
-          <div class="meter-track">
-            <div class="meter-band" style="left:${bandLeftPct}%; width:${bandWidthPct}%;" title="Crisis Threat Range (${band.min}–${band.max})"></div>
-            <div class="meter-fill ${hasSelected ? info.outlook : ''}" style="width:${hasSelected ? fillPct : 0}%;"></div>
-          </div>
+          ${barHtml}
           ${bonusNotes.length ? `<div class="dim-bonuses-note">⚡ Active Boost: ${bonusNotes.join(' • ')}</div>` : ''}
         </div>
       `;
     }).join('');
 
+    const isPlayingVideo = window.CrisisVideo ? window.CrisisVideo.isPlaying() : true;
+
     els.crisisCard.innerHTML = `
       <div class="crisis-banner ${mission.isBoss ? 'boss' : ''}">
-        <span class="crisis-alert-label">${mission.isBoss ? '☠️ OMEGA BOSS CRISIS' : '🚨 ACTIVE CRISIS • LEVEL ' + mission.level}</span>
+        <span class="crisis-alert-label">${mission.isBoss ? '☠️ OMEGA BOSS • LEVEL ' + mission.level : '🚨 ACTIVE CRISIS • LEVEL ' + mission.level}</span>
         <span class="crisis-tag-pill">${escapeHtml(mission.tag)}</span>
       </div>
+
+      <div class="crisis-video-wrap">
+        <canvas id="crisis-video-canvas" class="crisis-video-canvas" width="480" height="270" aria-label="Crisis dispatch video feed"></canvas>
+        <div class="crisis-video-controls">
+          <div class="video-ctrl-group">
+            <button class="video-ctrl-btn" id="btn-video-toggle" type="button">${isPlayingVideo ? '⏸ Pause' : '▶ Play'}</button>
+            <button class="video-ctrl-btn" id="btn-video-replay" type="button">↻ Replay</button>
+          </div>
+          <button class="video-ctrl-btn ${isNarrating ? 'speaking' : ''}" id="btn-speak-briefing" type="button">
+            ${isNarrating ? '⏹ Stop Voice' : '🎙️ Listen Briefing'}
+          </button>
+        </div>
+      </div>
+
       <div class="crisis-body">
         <h1 class="crisis-title">${escapeHtml(mission.title)}</h1>
         <div class="crisis-meta">
           <span>📍 <strong>${escapeHtml(mission.location)}</strong></span>
           <span>⚡ <strong>${escapeHtml(mission.villain)}</strong></span>
         </div>
+
+        <div class="tier-strip ${tier.tier >= 2 ? 'hard' : ''}">
+          <span><strong>${escapeHtml(tier.name)}</strong> — ${escapeHtml(tier.summary)}</span>
+        </div>
+
         <div class="comic-caption">${escapeHtml(mission.briefing)}</div>
         <div class="section-micro-title">
           <span>TRUMP DIMENSIONS TESTED</span>
@@ -225,6 +336,12 @@
         <div class="crisis-dims">${dimsHtml}</div>
       </div>
     `;
+
+    // Mount / refresh animated Crisis Video Feed
+    const canvasEl = document.getElementById('crisis-video-canvas');
+    if (canvasEl && window.CrisisVideo) {
+      window.CrisisVideo.mount(canvasEl, mission);
+    }
 
     // Strike Team Panel
     const minReq = Math.min(mission.minHeroes, state.roster.length);
@@ -247,14 +364,18 @@
     }
 
     const chips = [];
-    evalRes.activeSynergies.forEach(s => {
-      const d = window.DIMENSION_MAP[s.dim];
-      chips.push(`<span class="bonus-chip synergy">🤝 ${s.team} x${s.count}: +${s.bonus} ${d.short}</span>`);
-    });
-    evalRes.activeTraits.forEach(t => {
-      const d = window.DIMENSION_MAP[t.dim];
-      chips.push(`<span class="bonus-chip trait">⭐ ${escapeHtml(t.heroName)} (${escapeHtml(t.traitName)}): +${t.bonus} ${d.short}</span>`);
-    });
+    if (!tier.hideLiveNumbers) {
+      evalRes.activeSynergies.forEach(s => {
+        const d = window.DIMENSION_MAP[s.dim];
+        chips.push(`<span class="bonus-chip synergy">🤝 ${s.team} x${s.count}: +${s.bonus} ${d.short}</span>`);
+      });
+    }
+    if (!tier.hideTraitHints) {
+      evalRes.activeTraits.forEach(t => {
+        const d = window.DIMENSION_MAP[t.dim];
+        chips.push(`<span class="bonus-chip trait">⭐ ${escapeHtml(t.heroName)} (${escapeHtml(t.traitName)}): +${t.bonus} ${d.short}</span>`);
+      });
+    }
     if (state.selectedIds.length >= minReq && state.selectedIds.length < mission.maxHeroes) {
       const effPts = (mission.maxHeroes - state.selectedIds.length) * 80;
       chips.push(`<span class="bonus-chip efficiency">🎯 Lean Squad Bonus: +${effPts} pts on Triumph</span>`);
@@ -289,10 +410,18 @@
 
   function renderRoster(state) {
     const mission = state.currentMission;
-    const testedDims = Object.keys(mission.targetBands);
+    const tier = mission.tierInfo || window.getDifficultyTier(mission.level);
+    const hiddenSet = new Set(mission.hiddenDims || []);
+    const visibleTestedDims = tier.hideStatHighlights
+      ? []
+      : Object.keys(mission.targetBands).filter(d => !hiddenSet.has(d));
+
     const minReq = Math.min(mission.minHeroes, state.roster.length);
     const maxReq = Math.min(mission.maxHeroes, state.roster.length);
-    els.rosterHint.textContent = `Select ${minReq === maxReq ? minReq : `${minReq}–${maxReq}`} hero${maxReq > 1 ? 'es' : ''} • Yellow boxes highlight dimensions tested in this crisis`;
+    const hintSuffix = tier.hideStatHighlights
+      ? 'Card stat highlights disabled in this Tier'
+      : 'Gold boxes highlight dimensions tested in this crisis';
+    els.rosterHint.textContent = `Select ${minReq === maxReq ? minReq : `${minReq}–${maxReq}`} hero${maxReq > 1 ? 'es' : ''} • ${hintSuffix}`;
 
     let heroes = state.roster.map(id => window.HERO_MAP[id]).filter(Boolean);
     if (rosterSort !== 'default') {
@@ -302,8 +431,9 @@
     els.heroGrid.innerHTML = heroes.map(hero =>
       renderTrumpCardHTML(hero, {
         selected: state.selectedIds.includes(hero.id),
-        highlightDims: testedDims,
-        missionTag: mission.tag
+        highlightDims: visibleTestedDims,
+        missionTag: mission.tag,
+        hideTraitHints: tier.hideTraitHints
       })
     ).join('');
 
@@ -320,13 +450,16 @@
     }
   }
 
-  function renderAll() {
+  function renderAll({ speakIfNew = false } = {}) {
     const state = window.GameEngine.getState();
     if (!state) return;
     renderHud(state);
     renderCrisisAndStrike(state);
     renderSortBar();
     renderRoster(state);
+    if (speakIfNew && state.status === 'playing') {
+      triggerCrisisVoice(state.currentMission, false);
+    }
   }
 
   function renderLeaderboardTableHtml(entries, currentPlayerName, limit = 50) {
@@ -378,6 +511,7 @@
 
   // Modal: Start / Origin Select
   function showStartModal() {
+    window.SoundFX.stopSpeech();
     const savedName = window.Leaderboard ? window.Leaderboard.getPlayerName() : '';
     const highScores = window.GameEngine.getHighScores();
     const presetsHtml = window.STARTING_PRESETS.map(p => {
@@ -396,14 +530,13 @@
     openModal(`
       <div class="modal-header">
         <h2>MARVEL: CRISIS COMMAND</h2>
-        <span class="crisis-tag-pill">36 TRUMP CARDS • GLOBAL LEADERBOARD</span>
+        <span class="crisis-tag-pill">36 HEROES • 50 LEVELS • 10 DIFFICULTY TIERS</span>
       </div>
       <div class="modal-body">
         <div class="comic-caption">
-          Welcome, Commander! 36 iconic Marvel Comics heroes stand ready as <strong>Trump Cards</strong> rated across
-          <strong>Power, Combat, Intellect, Heart (Empathy), Stealth,</strong> and <strong>Mystic</strong>.
-          Every crisis tests different dimensions—brute strength won't calm a panicked crowd where Spider-Man's <strong>99 Heart</strong> shines!
-          Win crises to <strong>recruit new heroes</strong> and climb the Global Leaderboard. Lose all heroes and Earth-616 falls!
+          Command <strong>36 Marvel Comics Trump Cards</strong> across a <strong>50-Level Escalating Saga</strong> with live tactical video feeds and verbal crisis dispatches!
+          Every <strong>5 levels</strong>, S.H.I.E.L.D. loses more telemetry—trait hints, outlook warnings, stat highlights, live calculators, and eventually even a classified dimension go offline.
+          Recruit allies, protect your roster, and climb the Global Leaderboard!
         </div>
 
         <div class="player-name-box">
@@ -413,7 +546,7 @@
             class="player-name-input"
             type="text"
             maxlength="24"
-            placeholder="Enter your name (e.g. Tony, Kamala, Alex)..."
+            placeholder="Enter your name (e.g. Tony, Kamala, Dhruv)..."
             value="${escapeHtml(savedName)}"
             autocomplete="nickname"
           />
@@ -532,7 +665,7 @@
       const isLost = res.lostThisMission.includes(id);
       return `
         <div class="clash-hero-chip ${isLost ? 'lost' : ''}">
-          <div class="clash-chip-icon">${window.renderHeroEmblem(h)}</div>
+          <div class="clash-chip-icon">${renderHeroAvatarHtml(h, false)}</div>
           <div>
             <div style="font-weight:700; font-size:0.84rem;">${escapeHtml(h.name)}</div>
             <div style="font-size:0.7rem; color:${isLost ? '#fca5a5' : '#94a3b8'};">${isLost ? 'CAPTURED!' : h.team}</div>
@@ -550,7 +683,7 @@
       return `
         <div class="clash-row" style="animation-delay:${idx * 0.14}s;">
           <div class="clash-row-head">
-            <span class="dim-badge">${d.short} • ${d.label}</span>
+            <span class="dim-badge">${d.short} • ${d.label}${r.wasHidden ? ' (REVEALED!)' : ''}</span>
             <span class="clash-stamp ${r.won ? 'won' : 'lost'}">${r.won ? `TRUMPED (${deltaStr})` : `BREACHED (${deltaStr})`}</span>
           </div>
           <div class="clash-bars">
@@ -606,6 +739,7 @@
             ${pts.efficiencyPts ? `<div class="score-line"><span>Lean Squad Efficiency</span><span>+${pts.efficiencyPts}</span></div>` : ''}
             ${pts.synergyPts ? `<div class="score-line"><span>Synergy & Trait Bonus</span><span>+${pts.synergyPts}</span></div>` : ''}
             ${pts.streakPts ? `<div class="score-line"><span>Win Streak Bonus</span><span>+${pts.streakPts}</span></div>` : ''}
+            ${pts.fogBonusPts ? `<div class="score-line"><span>Fog-of-War Tier Bonus</span><span>+${pts.fogBonusPts}</span></div>` : ''}
             <div class="score-line total"><span>POINTS EARNED</span><span>+${pts.total} PTS</span></div>
           </div>
           <div class="summary-box">
@@ -622,6 +756,12 @@
 
   // Modal: Recruit Draft
   function showRecruitModal(state) {
+    const nextTier = window.getDifficultyTier(state.level + 1);
+    const curTier = window.getDifficultyTier(state.level);
+    const tierAlert = nextTier.tier > curTier.tier
+      ? `<div style="margin-top:8px; color:var(--gold); font-weight:700;">⚠️ INCOMING DIFFICULTY SHIFT AT LEVEL ${state.level + 1}: ${escapeHtml(nextTier.name)} — ${escapeHtml(nextTier.summary)}</div>`
+      : '';
+
     const cardsHtml = state.recruitOptions.map(opt => `
       <div class="recruit-wrap">
         ${opt.isRescue ? '<div class="rescue-banner">⚡ RESCUE MISSION — RECOVER CAPTURED ALLY!</div>' : ''}
@@ -638,11 +778,12 @@
     openModal(`
       <div class="modal-header gold">
         <h2>REINFORCEMENTS ARRIVED!</h2>
-        <span class="crisis-tag-pill">CHOOSE 1 HERO TO JOIN YOUR ROSTER</span>
+        <span class="crisis-tag-pill">CHOOSE 1 HERO BEFORE LEVEL ${state.level + 1}</span>
       </div>
       <div class="modal-body">
         <div class="comic-caption">
-          Your victory inspired new allies across Earth-616! Inspect their Trump Card stats and draft <strong>1 hero</strong> to cover your squad's gaps before Level ${state.level + 1}.
+          Your victory inspired new allies across Earth-616! Inspect their Trump Card stats and draft <strong>1 hero</strong> to strengthen your roster.
+          ${tierAlert}
         </div>
         <div class="recruit-grid">${cardsHtml}</div>
       </div>
@@ -651,31 +792,32 @@
 
   // Modal: Campaign Won or Game Over
   function showEndModal(state) {
+    window.SoundFX.stopSpeech();
     const won = state.status === 'campaign_won';
     const mvp = window.GameEngine.getMvpHero();
     const scores = window.GameEngine.getHighScores();
 
     let rank = 'C';
-    if (won && state.score >= 7000) rank = 'S';
-    else if (won && state.score >= 5200) rank = 'A';
+    if (won && state.score >= 70000) rank = 'S';
+    else if (won && state.score >= 52000) rank = 'A';
     else if (won) rank = 'B';
 
     openModal(`
       <div class="modal-header ${won ? 'victory' : 'defeat'}">
-        <h2>${won ? 'EARTH-616 SAVED! CAMPAIGN VICTORY!' : 'TIMELINE FALLEN — GAME OVER'}</h2>
+        <h2>${won ? 'MULTIVERSE SAVED! ALL 50 LEVELS CLEARED!' : 'TIMELINE FALLEN — GAME OVER'}</h2>
         <span class="crisis-tag-pill">${won ? `COMMANDER RANK: ${rank}` : `LEVEL ${state.level} FALL`}</span>
       </div>
       <div class="modal-body">
         <div class="comic-caption">
           ${won
-            ? `Incredible leadership, <strong>${escapeHtml(state.playerName)}</strong>! Thanos's Infinity Convergence has been shattered with ${state.roster.length} Marvel heroes still standing. Post your score to the Global Leaderboard or push into Endless Crisis Mode!`
+            ? `Legendary leadership, <strong>${escapeHtml(state.playerName)}</strong>! You conquered all 50 escalating levels and defeated God Emperor Doom with ${state.roster.length} Marvel heroes standing. Post your score to the Global Leaderboard or push into Endless Crisis Mode!`
             : `Well fought, <strong>${escapeHtml(state.playerName)}</strong>! Every hero on your active roster was captured during Level ${state.level}, after clearing ${state.levelsCleared} crisis level${state.levelsCleared === 1 ? '' : 's'}.`}
         </div>
         <div class="clash-summary-grid">
           <div class="summary-box">
             <h4>CAMPAIGN STATS (${escapeHtml(state.playerName)})</h4>
             <div class="score-line"><span>Final Score</span><span style="color:var(--gold); font-weight:800;">${state.score.toLocaleString()} PTS</span></div>
-            <div class="score-line"><span>Levels Cleared</span><span>${state.levelsCleared}</span></div>
+            <div class="score-line"><span>Levels Cleared</span><span>${state.levelsCleared} / ${window.GameEngine.CAMPAIGN_MAX_LEVEL}</span></div>
             <div class="score-line"><span>Best Win Streak</span><span>${state.bestStreak}</span></div>
             <div class="score-line"><span>Surviving Heroes</span><span>${state.roster.length}</span></div>
             <div class="score-line"><span>Lost / Captured Heroes</span><span>${state.lostHeroes.length}</span></div>
@@ -709,7 +851,7 @@
   function showInspectModal(heroId) {
     const hero = window.HERO_MAP[heroId];
     if (!hero) return;
-    const teamInfo = window.TEAMS[hero.team] || { color: '#334155', desc: '' };
+    const teamInfo = window.TEAMS[hero.team] || { desc: '' };
     const totalRating = window.DIMENSIONS.reduce((sum, d) => sum + hero.stats[d.key], 0);
 
     const barsHtml = window.DIMENSIONS.map(d => {
@@ -732,7 +874,7 @@
       <div class="modal-body">
         <div class="inspector-grid">
           <div>
-            <div class="inspector-emblem">${window.renderHeroEmblem(hero)}</div>
+            <div class="inspector-emblem">${renderHeroAvatarHtml(hero, true)}</div>
             <div style="margin-top:10px; text-align:center;">
               <span class="card-team-tag" style="font-size:0.75rem; padding:3px 10px;">${hero.team}</span>
               <div style="font-size:0.8rem; color:var(--muted); margin-top:6px;">${escapeHtml(hero.alias)} • ${hero.tier}</div>
@@ -805,31 +947,42 @@
     `, { wide: true, lockClose: false, type: 'codex' });
   }
 
-  // Modal: Rules / How to Play
+  // Modal: Rules & 10 Escalating Difficulty Tiers
   function showRulesModal() {
+    const tiersHtml = window.DIFFICULTY_TIERS.map(t => `
+      <div class="score-line">
+        <span><strong>Levels ${t.minLevel}–${t.maxLevel}</strong> (${escapeHtml(t.name.replace(/^Tier \d+:\s*/, ''))})</span>
+        <span style="color:var(--muted); text-align:right; max-width:58%;">${escapeHtml(t.summary)}</span>
+      </div>
+    `).join('');
+
     openModal(`
       <div class="modal-header">
-        <h2>HOW TO PLAY — CRISIS COMMAND</h2>
+        <h2>HOW TO PLAY — 50-LEVEL CRISIS COMMAND</h2>
         <button class="btn-comic btn-secondary" id="modal-close-btn" type="button">Close ✕</button>
       </div>
       <div class="modal-body">
         <div class="rules-grid">
           <div class="rule-box">
             <h4>1. Six Balanced Trump Dimensions</h4>
-            <p>Every Marvel card is scored 1–100 across <strong>Power, Combat, Intellect, Heart (Empathy), Stealth,</strong> and <strong>Mystic</strong>. Heroes like Spider-Man (99 Heart) and Black Widow (98 Stealth) trump cosmic titans on empathy and covert missions!</p>
+            <p>Every Marvel card is scored 1–100 across <strong>Power, Combat, Intellect, Heart (Empathy), Stealth,</strong> and <strong>Mystic</strong>. Spider-Man (99 Heart) and Black Widow (98 Stealth) trump cosmic titans on empathy and covert crises.</p>
           </div>
           <div class="rule-box">
             <h4>2. Squad Combination Math</h4>
-            <p>On each tested dimension, your <strong>highest hero contributes 100%</strong>, while teammates assist at <strong>45% / 38% / 32%</strong>. Matching a hero's <strong>Trait</strong> or pairing <strong>2+ same-team heroes</strong> adds extra Trump bonuses!</p>
+            <p>Your <strong>highest hero leads at 100%</strong>; teammates assist at <strong>45% / 38% / 32% / 28%</strong> (up to 5 heroes on late Omega crises). Matching Traits and 2+ same-team synergies add extra Trump bonuses.</p>
           </div>
           <div class="rule-box">
             <h4>3. Triumph, Pyrrhic & Defeat</h4>
-            <p><strong>Triumph (win all dimensions):</strong> Max points + draft 1 new hero from 3 cards!<br><strong>Pyrrhic Victory:</strong> Advance & draft 1 hero, but 1 deployed hero is captured.<br><strong>Defeat:</strong> Lose 1–2 deployed heroes and re-engage.</p>
+            <p><strong>Triumph:</strong> Max points + draft 1 new hero (or rescue a fallen ally).<br><strong>Pyrrhic Victory:</strong> Advance & draft 1 hero, but 1 deployed hero is captured.<br><strong>Defeat:</strong> Lose 1–2 deployed heroes. Reach 0 heroes = Game Over.</p>
           </div>
           <div class="rule-box">
-            <h4>4. Survive 10 Levels (or Endless!)</h4>
-            <p>If your active roster drops to <strong>0 heroes</strong>, the game ends immediately. Clear Level 10's Thanos Boss Crisis to save Earth-616—then keep climbing in Endless Crisis Mode!</p>
+            <h4>4. 50 Levels & Fog of War</h4>
+            <p>Every <strong>5 levels</strong>, tactical hints drop offline—making the game steadily harder all the way to <strong>Level 50: Secret Wars Convergence</strong>, plus Endless Mode beyond!</p>
           </div>
+        </div>
+        <div class="summary-box" style="margin-top:14px;">
+          <h4>ESCALATING DIFFICULTY EVERY 5 LEVELS</h4>
+          ${tiersHtml}
         </div>
       </div>
     `, { lockClose: false, type: 'rules' });
@@ -837,6 +990,39 @@
 
   // Event Delegation
   document.addEventListener('click', (e) => {
+    // Video & Verbal Briefing controls
+    if (e.target.closest('#btn-video-toggle')) {
+      const playing = window.CrisisVideo.togglePlay();
+      const btn = document.getElementById('btn-video-toggle');
+      if (btn) btn.textContent = playing ? '⏸ Pause' : '▶ Play';
+      return;
+    }
+    if (e.target.closest('#btn-video-replay')) {
+      window.CrisisVideo.replay();
+      const btn = document.getElementById('btn-video-toggle');
+      if (btn) btn.textContent = '⏸ Pause';
+      const st = window.GameEngine.getState();
+      if (st && st.currentMission && window.SoundFX.isVoiceEnabled()) {
+        triggerCrisisVoice(st.currentMission, true);
+      }
+      return;
+    }
+    if (e.target.closest('#btn-speak-briefing')) {
+      const st = window.GameEngine.getState();
+      if (isNarrating || window.SoundFX.isSpeaking()) {
+        window.SoundFX.stopSpeech();
+        isNarrating = false;
+        updateVoiceButtonUI();
+      } else if (st && st.currentMission) {
+        if (!window.SoundFX.isVoiceEnabled()) {
+          if (window.SoundFX.isMuted()) window.SoundFX.toggleMute();
+          if (!window.SoundFX.isVoiceEnabled()) window.SoundFX.toggleVoice();
+        }
+        triggerCrisisVoice(st.currentMission, true);
+      }
+      return;
+    }
+
     const inspectBtn = e.target.closest('[data-inspect-id]');
     if (inspectBtn) {
       e.stopPropagation();
@@ -856,7 +1042,7 @@
       if (res === 'selected') window.SoundFX.select();
       else if (res === 'deselected') window.SoundFX.deselect();
       else if (res === 'full') showToast('Strike Team slots are full! Remove a hero first.');
-      renderAll();
+      renderAll({ speakIfNew: false });
       return;
     }
 
@@ -865,7 +1051,7 @@
     if (slotEl) {
       window.GameEngine.toggleHeroSelection(slotEl.dataset.unslotId);
       window.SoundFX.deselect();
-      renderAll();
+      renderAll({ speakIfNew: false });
       return;
     }
 
@@ -883,16 +1069,17 @@
     if (e.target.closest('#btn-clear-squad')) {
       window.GameEngine.clearSelection();
       window.SoundFX.deselect();
-      renderAll();
+      renderAll({ speakIfNew: false });
       return;
     }
 
     // Deploy Strike Team
     if (e.target.closest('#btn-deploy')) {
       window.SoundFX.deploy();
+      isNarrating = false;
       const res = window.GameEngine.deploySquad();
       if (res) {
-        renderAll();
+        renderAll({ speakIfNew: false });
         showClashModal(res);
       }
       return;
@@ -921,10 +1108,11 @@
         return;
       }
       window.SoundFX.recruit();
+      lastSpokenMissionKey = null;
       window.GameEngine.createGame(selectedPresetId, cleanName);
       closeModal();
-      renderAll();
-      showToast(`Welcome, ${cleanName}! Choose your heroes for Level 1.`);
+      renderAll({ speakIfNew: true });
+      showToast(`Welcome, ${cleanName}! Level 1 briefing incoming.`);
       return;
     }
 
@@ -948,7 +1136,7 @@
     if (e.target.closest('#rename-save-btn')) {
       const inp = document.getElementById('rename-input');
       const clean = window.GameEngine.setPlayerName(inp ? inp.value : '');
-      renderAll();
+      renderAll({ speakIfNew: false });
       closeModal();
       showToast(`Commander renamed to ${clean}`);
       return;
@@ -991,7 +1179,7 @@
         showEndModal(state);
       } else {
         closeModal();
-        renderAll();
+        renderAll({ speakIfNew: true });
       }
       return;
     }
@@ -1004,7 +1192,7 @@
       if (window.GameEngine.recruitHero(heroId)) {
         window.SoundFX.recruit();
         closeModal();
-        renderAll();
+        renderAll({ speakIfNew: true });
         showToast(`${hero.name} joined your Strike Roster!`);
       }
       return;
@@ -1022,7 +1210,7 @@
         showRecruitModal(state);
       } else {
         closeModal();
-        renderAll();
+        renderAll({ speakIfNew: true });
       }
       return;
     }
@@ -1056,10 +1244,20 @@
   if (els.btnLeaderboard) els.btnLeaderboard.addEventListener('click', () => showLeaderboardModal(true));
   els.btnCodex.addEventListener('click', showCodexModal);
   els.btnRules.addEventListener('click', showRulesModal);
+  if (els.btnVoice) {
+    els.btnVoice.addEventListener('click', () => {
+      const enabled = window.SoundFX.toggleVoice();
+      isNarrating = false;
+      updateVoiceButtonUI();
+      showToast(enabled ? 'Verbal Crisis Briefings Enabled' : 'Verbal Crisis Briefings Muted');
+    });
+  }
   els.btnSound.addEventListener('click', () => {
     const muted = window.SoundFX.toggleMute();
     els.btnSound.textContent = muted ? '🔇' : '🔊';
-    showToast(muted ? 'Sound Muted' : 'Sound Enabled');
+    if (muted) isNarrating = false;
+    updateVoiceButtonUI();
+    showToast(muted ? 'All Sound Muted' : 'Sound Enabled');
   });
   els.btnNewRun.addEventListener('click', showStartModal);
 
@@ -1077,7 +1275,7 @@
 
   // Initialize game immediately with a preview board + Origin Select splash
   window.GameEngine.createGame('balanced');
-  renderAll();
+  renderAll({ speakIfNew: false });
   showStartModal();
 
   // Fetch global leaderboard in the background and refresh start modal preview once loaded
